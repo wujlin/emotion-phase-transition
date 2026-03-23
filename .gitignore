@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Data (raw data not tracked)
+data/raw/
+*.csv
+*.npz
+*.parquet
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets
+secrets/
+*.json
+!data/config/*.json
+
+# Outputs (regenerable)
+outputs/
+tmp_figures/
