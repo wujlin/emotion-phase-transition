@@ -1,13 +1,13 @@
 """
-用户类型映射器 (User Type Mapper)
+User-type mapper
 
-将 Weibo 认证类型映射到模型概念：
-- mainstream: 主流媒体（蓝V媒体类）
-- wemedia: 自媒体/大V（黄V）
-- public: 公众（红V + 无认证）
-- other: 其他（蓝V非媒体类）
+Map Weibo verification labels to the model categories:
+- mainstream: mainstream media accounts (blue-V media)
+- wemedia: influential self-media / opinion leaders (yellow-V)
+- public: ordinary public users (red-V or unverified)
+- other: other blue-V accounts that are not media
 
-使用方法：
+Typical usage:
     mapper = UserTypeMapper()
     user_type = mapper.map_verify_type(verify_typ, user_name)
 """
@@ -20,24 +20,24 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-# 主流媒体关键词（用于识别蓝V中的媒体账号）
+# Mainstream-media keywords used to identify media accounts among blue-V users.
 MAINSTREAM_KEYWORDS = {
-    # 中央媒体
+    # Central-level media
     "人民日报", "新华社", "央视", "CCTV", "中国日报", "光明日报", "经济日报",
     "中央广播", "环球时报", "参考消息", "中国新闻网", "中国青年报",
-    # 地方媒体
+    # Local media
     "新京报", "澎湃新闻", "南方都市报", "南方周末", "北京青年报", "北京晚报",
     "上海观察", "解放日报", "文汇报", "新民晚报", "广州日报", "羊城晚报",
     "钱江晚报", "都市快报", "楚天都市报", "华西都市报", "成都商报",
     "大河报", "齐鲁晚报", "半岛都市报", "辽沈晚报", "新文化报",
-    # 专业媒体
+    # Specialized media
     "财新", "第一财经", "21世纪经济报道", "经济观察报", "证券时报",
     "健康报", "医学界", "丁香园", "健康时报",
-    # 通用后缀
+    # Generic suffixes
     "日报", "晚报", "时报", "周刊", "新闻", "电视台", "广播",
 }
 
-# 政府/官方机构关键词
+# Government or official-institution keywords
 GOVERNMENT_KEYWORDS = {
     "发布", "政府", "公安", "卫健委", "疾控中心", "CDC", "卫生健康",
     "市场监管", "应急管理", "外交部", "国务院", "人大", "政协",
@@ -46,13 +46,13 @@ GOVERNMENT_KEYWORDS = {
 
 def _load_official_list() -> Set[str]:
     """
-    读取官媒清单，返回精确匹配的主流媒体名单（按账号名匹配）。
+    Load the official-media allowlist and return exact-match mainstream-media names.
 
-    优先读取 `data/config/official_media_list.txt`，若不存在则回退到 `dataset/官媒清单.txt`。
-    支持行格式：
+    The loader first checks `data/config/official_media_list.txt` and falls back to `dataset/官媒清单.txt` when needed.
+    Supported line formats:
     - name
-    - uid,name  （忽略 uid，仅取 name）
-    若文件不存在则返回空集合。
+    - uid,name  (uid is ignored; only the name is used)
+    Missing files simply yield an empty set.
     """
     names: Set[str] = set()
     try:
@@ -73,31 +73,31 @@ def _load_official_list() -> Set[str]:
                 if name and not name.isdigit():
                     names.add(name)
     except Exception:
-        # 静默失败，避免因路径/编码问题中断
+        # Fail quietly so path or encoding issues do not break the pipeline.
         return set()
     return names
 
 
 @dataclass
 class UserTypeResult:
-    """用户类型映射结果"""
+    """Result of user-type mapping."""
     user_type: Literal["mainstream", "wemedia", "public", "government", "other"]
-    confidence: float  # 置信度
-    reason: str  # 判断理由
+    confidence: float  # Confidence score
+    reason: str  # Mapping rationale
 
 
 class UserTypeMapper:
     """
-    用户类型映射器
-    
-    根据 Weibo 认证类型和用户名判断用户在模型中的角色。
-    
+    User-type mapper.
+
+    Infer the user role from Weibo verification labels and account names.
+
     Parameters
     ----------
     custom_mainstream : Set[str], optional
-        自定义主流媒体名单（精确匹配）
+        Custom mainstream-media allowlist (exact match).
     custom_wemedia : Set[str], optional
-        自定义自媒体/大V名单（精确匹配）
+        Custom we-media / influencer allowlist (exact match).
     """
     
     def __init__(
@@ -109,7 +109,7 @@ class UserTypeMapper:
         self.custom_mainstream = (custom_mainstream or set()) | official_list
         self.custom_wemedia = custom_wemedia or set()
         
-        # 编译正则
+        # Compile keyword regexes.
         self.mainstream_pattern = re.compile(
             "|".join(re.escape(kw) for kw in MAINSTREAM_KEYWORDS),
             re.IGNORECASE
@@ -125,55 +125,55 @@ class UserTypeMapper:
         user_name: str = "",
     ) -> UserTypeResult:
         """
-        映射用户类型
+        Map a user to a model role.
         
         Parameters
         ----------
         verify_typ : str
-            Weibo 认证类型（蓝V认证/黄V认证/红V认证/无认证）
+            Weibo verification type, such as blue-V, yellow-V, red-V, or unverified
         user_name : str
-            用户名（用于进一步判断蓝V的具体类型）
+            User name, used to further distinguish blue-V account types
             
         Returns
         -------
         UserTypeResult
-            用户类型及置信度
+            Mapped user type with confidence
         """
         verify_typ = str(verify_typ).strip() if verify_typ else ""
         user_name = str(user_name).strip() if user_name else ""
         
-        # 1. 自定义名单优先
+        # 1. Custom allowlists take priority.
         if user_name in self.custom_mainstream:
-            return UserTypeResult("mainstream", 1.0, "自定义主流媒体名单")
+            return UserTypeResult("mainstream", 1.0, "custom mainstream-media allowlist")
         if user_name in self.custom_wemedia:
-            return UserTypeResult("wemedia", 1.0, "自定义自媒体名单")
+            return UserTypeResult("wemedia", 1.0, "custom we-media allowlist")
         
-        # 2. 根据认证类型判断
+        # 2. Infer the type from verification labels.
         if "蓝V" in verify_typ or "蓝v" in verify_typ.lower():
-            # 蓝V需要进一步判断
+            # Blue-V accounts require additional keyword checks.
             if self.mainstream_pattern.search(user_name):
-                return UserTypeResult("mainstream", 0.9, f"蓝V + 媒体关键词匹配")
+                return UserTypeResult("mainstream", 0.9, f"blue-V account matched media keywords")
             elif self.government_pattern.search(user_name):
-                return UserTypeResult("government", 0.9, f"蓝V + 政府关键词匹配")
+                return UserTypeResult("government", 0.9, f"blue-V account matched government keywords")
             else:
-                return UserTypeResult("other", 0.7, "蓝V但未识别为媒体/政府")
+                return UserTypeResult("other", 0.7, "blue-V account not identified as media or government")
         
         elif "黄V" in verify_typ or "黄v" in verify_typ.lower():
-            return UserTypeResult("wemedia", 0.95, "黄V认证（高影响力个人）")
+            return UserTypeResult("wemedia", 0.95, "yellow-V account (high-influence individual)")
         
         elif "红V" in verify_typ or "红v" in verify_typ.lower():
-            return UserTypeResult("public", 0.9, "红V认证（普通个人）")
+            return UserTypeResult("public", 0.9, "red-V account (ordinary individual)")
         
         else:
-            # 无认证或其他
-            return UserTypeResult("public", 0.85, "无认证用户")
+            # Unverified or other labels fall back to public.
+            return UserTypeResult("public", 0.85, "unverified user")
     
     def is_media_source(self, user_type: str) -> bool:
-        """判断是否为信息源（媒体）"""
+        """Return whether the user acts as a media source."""
         return user_type in ("mainstream", "wemedia", "government")
     
     def is_public(self, user_type: str) -> bool:
-        """判断是否为公众"""
+        """Return whether the user belongs to the public group."""
         return user_type in ("public",)
 
 
@@ -183,21 +183,21 @@ def map_user_types_batch(
     mapper: Optional[UserTypeMapper] = None,
 ) -> list:
     """
-    批量映射用户类型
-    
+    Map many users to model roles in batch.
+
     Parameters
     ----------
     verify_types : list
-        认证类型列表
+        Verification-type list.
     user_names : list
-        用户名列表
+        User-name list.
     mapper : UserTypeMapper, optional
-        映射器实例
-        
+        Mapper instance.
+
     Returns
     -------
     list
-        用户类型列表
+        List of mapped user types.
     """
     if mapper is None:
         mapper = UserTypeMapper()

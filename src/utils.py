@@ -1,5 +1,5 @@
 """
-通用工具函数。
+Generic utility functions.
 """
 
 from __future__ import annotations
@@ -10,21 +10,27 @@ from numpy.typing import ArrayLike
 
 def calculate_autocorrelation(time_series: ArrayLike, lag: int = 1, demean: bool = True) -> float:
     """
-    计算单序列的自相关系数（lag-k）。
+    Compute the lag-k autocorrelation of a one-dimensional series.
 
-    参数：
-    - time_series: 一维数组
-    - lag: 滞后步数（正整数）
-    - demean: 是否先去均值
+    Parameters
+    ----------
+    time_series : ArrayLike
+        One-dimensional input array.
+    lag : int, default=1
+        Positive lag order.
+    demean : bool, default=True
+        Whether to subtract the mean before computing the coefficient.
 
-    返回：
-    - 自相关系数，范围 [-1, 1]
+    Returns
+    -------
+    float
+        Autocorrelation in the range [-1, 1].
     """
     x = np.asarray(time_series, dtype=float)
     if x.ndim != 1:
-        raise ValueError("time_series 必须为一维数组")
+        raise ValueError("time_series must be one-dimensional")
     if lag <= 0 or lag >= x.size:
-        raise ValueError("lag 必须在 1 和 len(time_series)-1 之间")
+        raise ValueError("lag must be between 1 and len(time_series)-1")
     if demean:
         x = x - x.mean()
     x1 = x[:-lag]

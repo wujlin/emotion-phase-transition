@@ -1,11 +1,12 @@
 """
-SDE 求解器：用于验证 GL 势能下的随机动力学 (Phase 2)。
+SDE solver used to validate stochastic dynamics under the GL potential (Phase 2).
 
-核心方程（Methods Eq. 9 近似形式）:
+Core equation (approximate form of Methods Eq. 9):
     dq = (-alpha*q - u*q^3) dt + sigma * sqrt(dt) * N(0,1)
 
-其中漂移项对应 V'(q) = alpha*q + u*q^3，噪声项方差 sigma^2。
-稳态分布：P(q) ∝ exp(-V(q)/D)，其中 D = sigma^2 / 2。
+The drift term corresponds to V'(q) = alpha*q + u*q^3 and the noise term has
+variance sigma^2. The stationary density satisfies
+P(q) ∝ exp(-V(q)/D), where D = sigma^2 / 2.
 """
 
 from __future__ import annotations
@@ -32,10 +33,11 @@ class SDEConfig:
 
 def euler_maruyama_step(q: np.ndarray, alpha: float, u: float, sigma: float, dt: float, rng: np.random.Generator) -> np.ndarray:
     """
-    Euler-Maruyama 单步更新。
+    Execute one Euler-Maruyama update step.
 
-    方程：q_{t+1} = q_t + (-alpha*q_t - u*q_t^3) dt + sigma * sqrt(dt) * xi_t
-    其中 xi_t ~ N(0,1)。
+    The update is
+    q_{t+1} = q_t + (-alpha*q_t - u*q_t^3) dt + sigma * sqrt(dt) * xi_t,
+    where xi_t ~ N(0, 1).
     """
     noise = rng.standard_normal(q.shape, dtype=float)
     drift = (-alpha * q - u * q**3) * dt
@@ -51,19 +53,30 @@ def run_sde_simulation(
     progress_fn: Optional[Callable[[int, int, float, np.ndarray], None]] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
-    运行 Langevin 动力学，支持多条轨迹并返回时间序列。
+    Run Langevin dynamics for one or multiple trajectories and return time series outputs.
 
-    参数：
-    - config: SDEConfig，包含 alpha/u/sigma/dt/steps/n_trajectories/seed
-    - q0: 初值标量或数组；若标量则广播到所有轨迹
-    - record_interval: 记录步长（>1 时做子采样以减小存储）
-    - log_interval: 日志步长（步数，None 表示不输出）；应选择为记录间隔的整数倍以减少开销
-    - progress_fn: 可选回调，签名 progress_fn(step:int, total:int, t:float, q:np.ndarray)
-                  可用于自定义进度条/日志（例如 tqdm 手动更新）
+    Parameters
+    ----------
+    config : SDEConfig
+        Simulation configuration containing alpha, u, sigma, dt, steps,
+        n_trajectories, and seed.
+    q0 : ArrayLike, default=0.0
+        Initial condition. A scalar is broadcast to all trajectories.
+    record_interval : int, default=1
+        Record every `record_interval` steps. Values larger than 1 perform
+        temporal subsampling to reduce storage.
+    log_interval : int, optional
+        Interval for calling `progress_fn`. Choose a multiple of
+        `record_interval` to limit overhead.
+    progress_fn : callable, optional
+        Callback with signature `progress_fn(step, total, t, q)` for custom
+        progress reporting.
 
-    返回：
-    - t: 记录的时间戳数组 (shape [T,])
-    - q_traj: 轨迹数组 (shape [T, n_trajectories])
+    Returns
+    -------
+    tuple[np.ndarray, np.ndarray]
+        Recorded timestamps `t` with shape [T,] and trajectory matrix
+        `q_traj` with shape [T, n_trajectories].
     """
     rng = np.random.default_rng(config.seed)
     n_traj = int(config.n_trajectories)
@@ -81,7 +94,7 @@ def run_sde_simulation(
         if log_interval and progress_fn and (step + 1) % log_interval == 0:
             progress_fn(step + 1, config.steps, t + config.dt, q)
 
-    # 记录最后一步
+    # Record the final step.
     times.append(config.steps * config.dt)
     records.append(q.copy())
 
@@ -92,17 +105,17 @@ def run_sde_simulation(
 
 def theoretical_pdf(q: ArrayLike, alpha: float, u: float, sigma: float) -> np.ndarray:
     """
-    解析稳态概率密度 P(q) ∝ exp(-V(q)/D)，D = sigma^2/2。
-    返回归一化后的密度（使用数值积分近似归一化）。
+    Evaluate the stationary density P(q) ∝ exp(-V(q)/D), where D = sigma^2 / 2.
+    The returned density is normalized numerically.
     """
     q_arr = np.asarray(q, dtype=float)
     V = potential_energy(q_arr, alpha=alpha, u=u)
     D = sigma**2 / 2.0
     unnorm = np.exp(-V / D)
 
-    # 数值归一化：使用梯形法
-    # 若 q 非等距，np.trapezoid 会按采样点处理
+    # Numerical normalization via the trapezoidal rule.
+    # `np.trapezoid` also works for non-uniform q grids.
     norm = np.trapezoid(unnorm, q_arr)
     if norm <= 0:
-        raise ValueError("归一化因子非正，检查输入参数或 q 范围")
+        raise ValueError("Normalization constant must be positive; check the parameters or q range.")
     return unnorm / norm

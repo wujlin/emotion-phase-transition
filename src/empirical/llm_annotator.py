@@ -1,13 +1,15 @@
 """
-LLM 辅助标注器 (LLM-Assisted Annotator)
+LLM-assisted annotator.
 
-使用 GPT-4 / Claude API 对 Weibo 帖子进行情绪和风险分类标注。
+Use GPT-4- or Claude-class APIs to label Weibo posts for emotion and risk.
 
-标注任务：
-1. emotion_class: 高唤醒(H) / 中性(M) / 低唤醒(L)
-2. risk_class: 风险信息(risk) / 无风险信息(norisk)
+Annotation tasks
+----------------
+1. ``emotion_class``: high arousal (H), medium/neutral (M), low arousal (L)
+2. ``risk_class``: risk information (risk) vs. no-risk information (norisk)
 
-使用方法：
+Typical usage
+-------------
     annotator = LLMAnnotator(provider="openai", api_key="...")
     result = annotator.annotate(text)
     # result: {"emotion": "H", "risk": "risk", "confidence": 0.9, "reasoning": "..."}
@@ -22,41 +24,41 @@ from typing import Literal, Optional, Dict, Any, List
 from dataclasses import dataclass, asdict
 from pathlib import Path
 
-# ================== 网络自动配置开始 ==================
-# 若处于需代理的环境，自动清理干扰并设置本地隧道
+# ================== Automatic network configuration ==================
+# In proxy-restricted environments, clear conflicting variables and use a local tunnel
 import os
 
-# 清除 no_proxy，避免直连失败
+# Clear no_proxy so direct connections do not silently fail
 os.environ.pop("no_proxy", None)
 os.environ.pop("NO_PROXY", None)
 
-# 指定 socks5 代理（如需修改，请替换端口/地址）
+# Configure a local SOCKS5 proxy; adjust host/port if needed
 PROXY_URL = "socks5://127.0.0.1:1080"
 os.environ["http_proxy"] = PROXY_URL
 os.environ["https_proxy"] = PROXY_URL
 os.environ["ALL_PROXY"] = PROXY_URL
-# ================== 网络自动配置结束 ==================
+# ================== End automatic network configuration ==================
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass
 class AnnotationResult:
-    """单条标注结果"""
+    """Result for a single annotated post."""
     text: str
-    emotion_class: Literal["H", "M", "L"]  # 高唤醒/中性/低唤醒
-    risk_class: Literal["risk", "norisk"]  # 风险/无风险
-    emotion_confidence: float  # 情绪分类置信度 [0, 1]
-    risk_confidence: float  # 风险分类置信度 [0, 1]
-    reasoning: str  # LLM 推理过程
-    raw_response: str  # 原始响应（调试用）
+    emotion_class: Literal["H", "M", "L"]  # High / medium / low arousal
+    risk_class: Literal["risk", "norisk"]  # Risk / no-risk
+    emotion_confidence: float  # Emotion-confidence score in [0, 1]
+    risk_confidence: float  # Risk-confidence score in [0, 1]
+    reasoning: str  # Short model rationale
+    raw_response: str  # Raw response for debugging
     
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
 
 # ============================================================
-# Prompt 模板设计
+# Prompt-template design
 # ============================================================
 
 SYSTEM_PROMPT = """你是一位社交媒体内容分析专家，专门研究公共卫生事件中的公众情绪和风险感知。
@@ -147,22 +149,22 @@ USER_PROMPT_TEMPLATE = """请分析以下微博帖子：
 
 class LLMAnnotator:
     """
-    LLM 辅助标注器
-    
-    支持 OpenAI 和 Anthropic API。
-    
+    LLM-assisted annotator.
+
+    Supports both OpenAI-style and Anthropic APIs.
+
     Parameters
     ----------
     provider : str
-        API 提供商，"openai" 或 "anthropic"
+        API provider, either ``openai`` or ``anthropic``.
     api_key : str
-        API 密钥
+        API key.
     model : str, optional
-        模型名称，默认根据 provider 自动选择
+        Model name; selected automatically from ``provider`` by default.
     max_retries : int
-        最大重试次数
+        Maximum number of retries.
     retry_delay : float
-        重试间隔（秒）
+        Retry delay in seconds.
     """
     
     def __init__(
@@ -172,7 +174,7 @@ class LLMAnnotator:
         model: Optional[str] = None,
         max_retries: int = 3,
         retry_delay: float = 1.0,
-        base_url: Optional[str] = None,  # 支持自托管/OpenAI 兼容端点（如本地 Qwen）
+        base_url: Optional[str] = None,  # Supports self-hosted or OpenAI-compatible endpoints (e.g. local Qwen)
     ):
         self.provider = provider
         self.api_key = api_key
@@ -180,22 +182,22 @@ class LLMAnnotator:
         self.retry_delay = retry_delay
         self.base_url = base_url
         
-        # 默认模型
+        # Default model selection
         if model is None:
             self.model = "gpt-4o-mini" if provider == "openai" else "claude-3-haiku-20240307"
         else:
             self.model = model
         
-        # 初始化客户端
+        # Initialize the API client
         self._client = None
         self._init_client()
         
-        # 统计
+        # Running usage statistics
         self.total_tokens = 0
         self.total_requests = 0
     
     def _init_client(self):
-        """初始化 API 客户端"""
+        """Initialize the API client."""
         if self.provider == "openai":
             try:
                 from openai import OpenAI
@@ -204,18 +206,18 @@ class LLMAnnotator:
                 else:
                     self._client = OpenAI(api_key=self.api_key)
             except ImportError:
-                raise ImportError("请安装 openai: pip install openai")
+                raise ImportError("Please install openai first: pip install openai")
         elif self.provider == "anthropic":
             try:
                 import anthropic
                 self._client = anthropic.Anthropic(api_key=self.api_key)
             except ImportError:
-                raise ImportError("请安装 anthropic: pip install anthropic")
+                raise ImportError("Please install anthropic first: pip install anthropic")
         else:
-            raise ValueError(f"不支持的 provider: {self.provider}")
+            raise ValueError(f"Unsupported provider: {self.provider}")
     
     def _call_openai(self, text: str, max_tokens: int = 512) -> tuple[str, int]:
-        """调用 OpenAI API"""
+        """Call the OpenAI-compatible API."""
         response = self._client.chat.completions.create(
             model=self.model,
             messages=[
@@ -223,7 +225,7 @@ class LLMAnnotator:
                 {"role": "user", "content": USER_PROMPT_TEMPLATE.format(text=text)},
             ],
             response_format={"type": "json_object"},
-            temperature=0.1,  # 低温度，更确定的输出
+            temperature=0.1,  # Lower temperature for more stable outputs
             max_tokens=max_tokens,
         )
         content = response.choices[0].message.content
@@ -231,7 +233,7 @@ class LLMAnnotator:
         return content, tokens
     
     def _call_anthropic(self, text: str) -> tuple[str, int]:
-        """调用 Anthropic API"""
+        """Call the Anthropic API."""
         response = self._client.messages.create(
             model=self.model,
             max_tokens=256,
@@ -245,7 +247,7 @@ class LLMAnnotator:
         return content, tokens
     
     def _parse_response(self, response: str, text: str) -> AnnotationResult:
-        """解析 LLM 响应"""
+        """Parse an LLM response into a structured annotation."""
         try:
             json_str = self._extract_json(response)
             data = json.loads(json_str)
@@ -260,57 +262,58 @@ class LLMAnnotator:
                 raw_response=response,
             )
         except (json.JSONDecodeError, KeyError, TypeError) as e:
-            logger.warning(f"解析响应失败: {e}, response={response[:100]}")
-            # 返回默认值
+            logger.warning(f"Failed to parse response: {e}, response={response[:100]}")
+            # Fall back to a safe default result
             return AnnotationResult(
                 text=text,
                 emotion_class="M",
                 risk_class="norisk",
                 emotion_confidence=0.0,
                 risk_confidence=0.0,
-                reasoning=f"解析失败: {e}",
+                reasoning=f"Parse failed: {e}",
                 raw_response=response,
             )
 
     @staticmethod
     def _extract_json(resp: str) -> str:
         """
-        从响应中提取 JSON，处理 <think>、markdown 代码块等杂质。
+        Extract a JSON object from the raw response and strip ``<think>`` tags,
+        markdown fences, and other wrappers when present.
         """
         import re
-        # 去除 <think>...</think>
+        # Remove <think>...</think> blocks
         resp = re.sub(r"<think>.*?</think>", "", resp, flags=re.S)
-        # 优先提取 ```json ... ``` 块
+        # Prefer fenced ```json ... ``` blocks when available
         m = re.search(r"```json(.*?)```", resp, flags=re.S | re.I)
         if m:
             return m.group(1).strip()
-        # 次选提取第一个 {...}
+        # Otherwise take the first {...} block
         m = re.search(r"\{.*\}", resp, flags=re.S)
         if m:
             return m.group(0)
-        # 若没有，返回原文，交由 json 解析报错
+        # If nothing matches, return the raw text and let JSON parsing fail
         return resp.strip()
     
     def annotate(self, text: str, max_tokens: int = 512) -> AnnotationResult:
         """
-        对单条文本进行标注
-        
+        Annotate a single text.
+
         Parameters
         ----------
         text : str
-            待标注的文本
+            Text to annotate.
         max_tokens : int
-            输出最大 token 数，避免被思维链占满
-            
+            Maximum output tokens so reasoning traces do not exhaust the budget.
+
         Returns
         -------
         AnnotationResult
-            标注结果
+            Annotation result.
         """
-        # 预处理：去除过长文本
+        # Preprocess by truncating very long inputs
         text = text[:500] if len(text) > 500 else text
         
-        # 跳过过短文本
+        # Skip very short texts
         if len(text.strip()) < 5:
             return AnnotationResult(
                 text=text,
@@ -318,11 +321,11 @@ class LLMAnnotator:
                 risk_class="norisk",
                 emotion_confidence=0.0,
                 risk_confidence=0.0,
-                reasoning="文本过短",
+                reasoning="Text too short",
                 raw_response="",
             )
         
-        # 重试逻辑
+        # Retry loop
         for attempt in range(self.max_retries):
             try:
                 if self.provider == "openai":
@@ -336,18 +339,18 @@ class LLMAnnotator:
                 return self._parse_response(response, text)
                 
             except Exception as e:
-                logger.warning(f"API 调用失败 (attempt {attempt + 1}): {e}")
+                logger.warning(f"API call failed (attempt {attempt + 1}): {e}")
                 if attempt < self.max_retries - 1:
                     time.sleep(self.retry_delay * (attempt + 1))
         
-        # 全部重试失败
+        # All retries failed
         return AnnotationResult(
             text=text,
             emotion_class="M",
             risk_class="norisk",
             emotion_confidence=0.0,
             risk_confidence=0.0,
-            reasoning="API 调用失败",
+            reasoning="API call failed",
             raw_response="",
         )
     
@@ -358,32 +361,32 @@ class LLMAnnotator:
         progress_fn=None,
     ) -> List[AnnotationResult]:
         """
-        批量标注
-        
+        Annotate a batch of texts.
+
         Parameters
         ----------
         texts : List[str]
-            待标注文本列表
+            List of texts to annotate.
         output_path : Path, optional
-            输出路径，每条结果会追加写入（断点续传）
+            Output path; each result is appended to support resuming.
         progress_fn : callable, optional
-            进度回调函数 progress_fn(current, total)
-            
+            Progress callback with signature ``progress_fn(current, total)``.
+
         Returns
         -------
         List[AnnotationResult]
-            标注结果列表
+            List of annotation results.
         """
         results = []
         
-        # 如果有输出文件，检查已处理的数量（断点续传）
+        # If an output file exists, resume from the already processed count
         start_idx = 0
         if output_path and output_path.exists():
             with open(output_path, "r", encoding="utf-8") as f:
                 start_idx = sum(1 for _ in f)
-            logger.info(f"断点续传: 从第 {start_idx} 条开始")
+            logger.info(f"Resume enabled: starting from record {start_idx}")
         
-        # 打开输出文件（追加模式）
+        # Open the output file in append mode
         out_file = None
         if output_path:
             output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -392,21 +395,21 @@ class LLMAnnotator:
         try:
             for i, text in enumerate(texts):
                 if i < start_idx:
-                    continue  # 跳过已处理的
+                    continue  # Skip items that have already been processed
                 
                 result = self.annotate(text)
                 results.append(result)
                 
-                # 写入文件
+                # Persist the result
                 if out_file:
                     out_file.write(json.dumps(result.to_dict(), ensure_ascii=False) + "\n")
                     out_file.flush()
                 
-                # 进度回调
+                # Trigger progress callback
                 if progress_fn:
                     progress_fn(i + 1, len(texts))
                 
-                # 避免 rate limit
+                # Mild pacing to reduce rate-limit pressure
                 time.sleep(0.1)
                 
         finally:
@@ -416,7 +419,7 @@ class LLMAnnotator:
         return results
     
     def get_stats(self) -> Dict[str, Any]:
-        """获取统计信息"""
+        """Return usage statistics."""
         return {
             "provider": self.provider,
             "model": self.model,
@@ -426,8 +429,8 @@ class LLMAnnotator:
         }
     
     def _estimate_cost(self) -> float:
-        """估算成本（USD）"""
-        # 粗略估算，实际价格请参考官方定价
+        """Estimate API cost in USD."""
+        # Rough estimate only; consult official pricing for exact costs
         if self.provider == "openai":
             if "gpt-4o-mini" in self.model:
                 return self.total_tokens * 0.00015 / 1000  # $0.15/1M input
@@ -442,7 +445,7 @@ class LLMAnnotator:
 
 
 # ============================================================
-# 便捷函数
+# Convenience helper
 # ============================================================
 
 def annotate_sample(
@@ -453,30 +456,30 @@ def annotate_sample(
     sample_size: int = 100,
 ) -> List[AnnotationResult]:
     """
-    便捷函数：对样本进行标注
-    
+    Convenience helper for annotating a sampled subset.
+
     Parameters
     ----------
     texts : List[str]
-        全部文本
+        Full text pool.
     provider : str
-        API 提供商
+        API provider.
     api_key : str
-        API 密钥（如果为 None，从环境变量读取）
+        API key; if ``None``, read from environment variables.
     output_path : str
-        输出路径
+        Output path.
     sample_size : int
-        采样数量
-        
+        Number of sampled texts.
+
     Returns
     -------
     List[AnnotationResult]
-        标注结果
+        Annotation results.
     """
     import random
     import os
     
-    # 获取 API key
+    # Resolve the API key
     if api_key is None:
         if provider == "openai":
             api_key = os.environ.get("OPENAI_API_KEY")
@@ -484,13 +487,13 @@ def annotate_sample(
             api_key = os.environ.get("ANTHROPIC_API_KEY")
     
     if not api_key:
-        raise ValueError(f"请设置 API key: {provider.upper()}_API_KEY")
+        raise ValueError(f"Please set the API key: {provider.upper()}_API_KEY")
     
-    # 采样
+    # Draw the sample
     if len(texts) > sample_size:
         texts = random.sample(texts, sample_size)
     
-    # 标注
+    # Run annotation
     annotator = LLMAnnotator(provider=provider, api_key=api_key)
     
     def progress(cur, total):
@@ -503,11 +506,11 @@ def annotate_sample(
         progress_fn=progress,
     )
     
-    # 打印统计
+    # Print summary statistics
     stats = annotator.get_stats()
-    print(f"\n=== 标注完成 ===")
-    print(f"总请求数: {stats['total_requests']}")
-    print(f"总 tokens: {stats['total_tokens']}")
-    print(f"估算成本: ${stats['estimated_cost_usd']:.4f}")
+    print(f"\n=== Annotation complete ===")
+    print(f"Total requests: {stats['total_requests']}")
+    print(f"Total tokens: {stats['total_tokens']}")
+    print(f"Estimated cost: ${stats['estimated_cost_usd']:.4f}")
     
     return results

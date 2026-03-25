@@ -1,15 +1,16 @@
 """
-数据加载与预处理模块
+Data loading and preprocessing utilities.
 
-功能：
-- 读取 Weibo 话题数据 csv
-- 规范列名、转换时间
-- 调用 UserTypeMapper 映射用户类型
+Main responsibilities
+---------------------
+- Read topic-level Weibo CSV files.
+- Standardize column names and parse timestamps.
+- Map user types with `UserTypeMapper`.
 
-返回 pandas.DataFrame，列至少包含：
+The returned DataFrame contains at least:
 - mid, user_name, verify_typ, publish_time, content
 - forward_num, comment_num, like_num
-- user_type （mainstream/wemedia/public/government/other）
+- user_type (mainstream/wemedia/public/government/other)
 """
 
 from __future__ import annotations
@@ -39,8 +40,8 @@ REQUIRED_COLUMNS = [
 def _ensure_pandas():
     try:
         import pandas as pd  # type: ignore
-    except ImportError as exc:  # pragma: no cover - 运行时报错提示
-        raise ImportError("需要 pandas 来加载经验数据，请先安装 pandas") from exc
+    except ImportError as exc:  # pragma: no cover - explicit runtime dependency error
+        raise ImportError("pandas is required to load empirical data; please install pandas first") from exc
     return pd
 
 
@@ -53,20 +54,20 @@ def load_topic_dataset(
     parse_dates: bool = True,
 ):
     """
-    加载并预处理话题数据 csv。
+    Load and preprocess a topic-level CSV file.
 
     Parameters
     ----------
     path : Path | str
-        csv 文件路径
+        CSV file path
     mapper : UserTypeMapper, optional
-        用户类型映射器，默认使用内置规则
+        User-type mapper; defaults to the built-in rules
     limit : int, optional
-        仅读取前 N 行（调试用）
+        Read only the first N rows for debugging
     drop_empty : bool
-        是否丢弃空内容行
+        Whether to drop rows with empty content
     parse_dates : bool
-        是否解析 publish_time 为 datetime
+        Whether to parse publish_time as datetime
 
     Returns
     -------
@@ -77,16 +78,17 @@ def load_topic_dataset(
     mapper = mapper or UserTypeMapper()
 
     df = pd.read_csv(path, nrows=limit)
-    # 清理 BOM 列名
+    # Remove BOM prefixes from column names.
     df = df.rename(columns={c: c.lstrip("\ufeff") for c in df.columns})
 
-    # 仅保留常用列，缺失则填充
+    # Ensure the standard columns exist, filling missing ones with None.
     for col in REQUIRED_COLUMNS:
         if col not in df.columns:
             df[col] = None
 
-    # 可选：从 user_meta 回填 verify_typ / user_type（用于缺少认证字段的数据源）
-    # user_meta 支持 CSV/JSONL，键为 uid 或 user_link
+    # Optionally backfill verify_typ / user_type from user_meta for sources
+    # that do not include authentication fields. user_meta may be CSV or JSONL
+    # and is keyed by uid or user_link.
     uid_to_verify: dict[str, str] = {}
     uid_to_user_type: dict[str, str] = {}
     if user_meta_path:
@@ -109,17 +111,17 @@ def load_topic_dataset(
                     if fallback.any():
                         df.loc[fallback, "uid"] = uid_weibo[fallback]
                         logger.warning(
-                            "uid 解析：%d 条 user_link 失败，已从 weibo_link 回退补齐",
+                            "uid parsing: %d user_link values failed; backfilled from weibo_link",
                             int(fallback.sum()),
                         )
                     missing = df["uid"].isna()
                     if missing.any():
-                        logger.warning("uid 解析：仍有 %d/%d 条缺失", int(missing.sum()), int(len(df)))
+                        logger.warning("uid parsing: still missing %d/%d rows", int(missing.sum()), int(len(df)))
 
             if "uid" in df.columns and uid_to_verify:
                 uid_series = df["uid"].astype(str)
                 uid_ok = df["uid"].notna() & (uid_series != "nan") & (uid_series.str.strip() != "")
-                verify_missing = df["verify_typ"].isna() | (df["verify_typ"].astype(str).str.strip().isin(["", "未知"]))
+                verify_missing = df["verify_typ"].isna() | (df["verify_typ"].astype(str).str.strip().isin(["", "unknown"]))
                 mask = uid_ok & verify_missing & uid_series.isin(uid_to_verify)
                 if mask.any():
                     df.loc[mask, "verify_typ"] = uid_series.map(uid_to_verify)
@@ -128,21 +130,21 @@ def load_topic_dataset(
         df = df[df["content"].notna() & (df["content"].str.strip() != "")]
 
     if parse_dates:
-        # publish_time 在不同来源 csv 中可能存在混合格式；优先用 pandas>=2.0 的 mixed 解析
+        # publish_time may mix multiple formats across sources; prefer pandas>=2.0 mixed parsing.
         try:
             df["publish_time"] = pd.to_datetime(df["publish_time"], errors="coerce", format="mixed")
         except TypeError:
             df["publish_time"] = pd.to_datetime(df["publish_time"], errors="coerce")
 
-    # 用户类型映射
+    # Map user types.
     user_types = map_user_types_batch(
-        df["verify_typ"].fillna("未知").tolist(),
+        df["verify_typ"].fillna("unknown").tolist(),
         df["user_name"].fillna("").tolist(),
         mapper=mapper,
     )
     df["user_type"] = user_types
 
-    # 若 user_meta 直接提供 user_type，则作为最终覆盖
+    # If user_meta already provides user_type, treat it as the final override.
     if "uid" in df.columns and uid_to_user_type:
         uid_series = df["uid"].astype(str)
         uid_ok = df["uid"].notna() & (uid_series != "nan") & (uid_series.str.strip() != "")
@@ -175,7 +177,7 @@ def _safe_extract_uid(value) -> Optional[str]:
 
 def _load_user_meta(meta_path: Path, pd):
     """
-    读取用户元信息文件（CSV/JSONL），返回：
+    Load user metadata from CSV or JSONL and return two mappings:
     - uid -> verify_typ
     - uid -> user_type
     """
@@ -193,7 +195,7 @@ def _load_user_meta(meta_path: Path, pd):
         return s
 
     def put(rec: dict):
-        # 抓取失败/错误行不参与回填（避免把 NaN 写成字符串 "nan" 覆盖掉真实 user_type）
+        # Skip failed/error rows so that stringified NaN values do not overwrite valid user_type entries.
         err = _non_empty_value(rec.get("error"))
         if err:
             return
@@ -225,7 +227,7 @@ def _load_user_meta(meta_path: Path, pd):
                     put(obj)
         return uid_to_verify, uid_to_user_type
 
-    # 默认按 CSV 处理
+    # Default to CSV parsing.
     dfm = pd.read_csv(meta_path)
     dfm = dfm.rename(columns={c: c.lstrip("\ufeff") for c in dfm.columns})
     for _, row in dfm.iterrows():

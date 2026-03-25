@@ -1,9 +1,11 @@
 """
-文本预处理模块 (Text Preprocessor)
+Text preprocessing utilities.
 
-对微博文本进行清洗，去除噪音，保留核心内容，提升标注质量。
+This module cleans noisy Weibo text while preserving the core content used for
+annotation and downstream empirical analysis.
 
-使用方法：
+Typical usage
+-------------
     from src.empirical import preprocess_weibo_text
     clean_text = preprocess_weibo_text(raw_text)
 """
@@ -21,64 +23,64 @@ def preprocess_weibo_text(
     dedupe_hashtags: bool = True,
 ) -> str:
     """
-    清洗微博文本，去除噪音，保留核心内容。
+    Clean Weibo text by removing noise while preserving the substantive content.
     
     Parameters
     ----------
     text : str
-        原始微博文本
+        Raw Weibo text
     max_length : int
-        最大保留长度（超出部分截断）
+        Maximum retained length; longer text is truncated
     keep_hashtags : bool
-        是否保留话题标签
+        Whether to keep hashtag tokens
     dedupe_hashtags : bool
-        是否去重话题标签
+        Whether to deduplicate hashtag tokens
     
     Returns
     -------
     str
-        清洗后的文本
+        Cleaned text
     """
     if not text or not isinstance(text, str):
         return ""
     
     original = text
     
-    # 1. 移除 URL 和链接占位符
-    # 微博链接格式：O网页链接、O+中文标题、http(s)://...
+    # 1. Remove URLs and link placeholders.
+    # Common Weibo link patterns: O网页链接, O+title, or standard http(s) URLs.
     text = re.sub(r'O网页链接', '', text)
-    text = re.sub(r'O[^\s#@]{2,50}', '', text)  # O+标题形式
+    text = re.sub(r'O[^\s#@]{2,50}', '', text)  # O+title placeholder
     text = re.sub(r'https?://\S+', '', text)
-    text = re.sub(r'//\S+', '', text)  # 省略协议的链接
+    text = re.sub(r'//\S+', '', text)  # Protocol-free URLs
     
-    # 2. 移除视频/图片标记
-    # L用户微博视频、L+用户名+的微博视频
+    # 2. Remove video or media markers.
+    # Patterns such as L用户微博视频 or L<user>的微博视频.
     text = re.sub(r'L\S+的微博视频', '', text)
     text = re.sub(r'L\S+微博视频', '', text)
     
-    # 3. 处理转发前缀（保留内容，移除转发标记）
-    # //@用户名: 或 //@用户名：
+    # 3. Strip repost prefixes while keeping the quoted content.
+    # Matches forms such as //@username: or //@username：
     text = re.sub(r'//@[^:：]+[:：]\s*', '', text)
     
-    # 4. 移除"转发原文：" + 后续被删除提示
+    # 4. Remove "original repost" markers and deletion notices.
     text = re.sub(r'转发原文[：:]\s*(抱歉，此微博已被作者删除。查看帮助[：:]?)?', '', text)
     text = re.sub(r'抱歉，作者已设置仅展示半年内微博，此微博已不可见。', '', text)
     text = re.sub(r'抱歉，此微博已被作者删除。', '', text)
     
-    # 5. 移除位置信息
-    # 2北京、2绵阳·xxx
+    # 5. Remove location snippets.
+    # Examples: 2北京 or 2绵阳·xxx
     text = re.sub(r'\s*2[^\s#@]{1,20}(·[^\s#@]{1,20})?', '', text)
     
-    # 6. 移除@提及（保留文本语义）
+    # 6. Remove @mentions while preserving sentence meaning.
     text = re.sub(r'@\S+', '', text)
     
-    # 7. 处理话题标签
+    # 7. Process hashtags.
     if keep_hashtags:
-        # 提取所有话题标签
+        # Extract all hashtag tokens.
         hashtags = re.findall(r'#[^#]+#', text)
         
         if dedupe_hashtags:
-            # 去重，保持顺序
+            # Deduplicate while preserving order.
             seen = set()
             unique_hashtags = []
             for tag in hashtags:
@@ -87,33 +89,33 @@ def preprocess_weibo_text(
                     unique_hashtags.append(tag)
             hashtags = unique_hashtags
         
-        # 从文本中移除所有话题标签
+        # Remove all hashtags from the body text.
         text_without_tags = re.sub(r'#[^#]+#', '', text)
         
-        # 限制话题标签数量（最多保留3个最相关的）
+        # Limit the number of retained hashtags, prioritizing the most relevant ones.
         relevant_tags = [t for t in hashtags if '新冠' in t or '后遗症' in t or '疫情' in t]
         other_tags = [t for t in hashtags if t not in relevant_tags]
         
-        # 优先保留相关标签，最多3个
+        # Keep relevant hashtags first, up to three total.
         final_tags = (relevant_tags + other_tags)[:3]
         
-        # 重组：标签在前，正文在后
+        # Recompose as hashtags first, body text second.
         text = ' '.join(final_tags) + ' ' + text_without_tags.strip()
     else:
         text = re.sub(r'#[^#]+#', '', text)
     
-    # 8. 清理多余空白
+    # 8. Normalize whitespace.
     text = re.sub(r'\s+', ' ', text)
     text = text.strip()
     
-    # 9. 移除展开提示
+    # 9. Remove trailing expand markers.
     text = re.sub(r'\s*展开c?\s*$', '', text)
     
-    # 10. 截断过长文本（保留开头，更可能包含核心信息）
+    # 10. Truncate long text, preserving the opening because it usually carries the core message.
     if len(text) > max_length:
         text = text[:max_length] + "..."
     
-    # 11. 如果清洗后为空，返回原文（避免丢失数据）
+    # 11. If cleaning produces an empty string, fall back to the original text.
     if not text.strip():
         return original[:max_length] if len(original) > max_length else original
     
@@ -122,20 +124,19 @@ def preprocess_weibo_text(
 
 def extract_core_content(text: str) -> str:
     """
-    提取核心内容（用于快速预览）。
-    去除所有标签、链接，只保留纯文本。
+    Extract the core text for quick preview by removing hashtags, links, and mentions.
     """
     if not text:
         return ""
     
-    # 移除话题标签
+    # Remove hashtags.
     text = re.sub(r'#[^#]+#', '', text)
-    # 移除链接
+    # Remove links.
     text = re.sub(r'https?://\S+', '', text)
     text = re.sub(r'O\S+', '', text)
-    # 移除@提及
+    # Remove @mentions.
     text = re.sub(r'@\S+', '', text)
-    # 清理空白
+    # Normalize whitespace.
     text = re.sub(r'\s+', ' ', text).strip()
     
     return text
@@ -143,33 +144,31 @@ def extract_core_content(text: str) -> str:
 
 def is_valid_for_annotation(text: str, min_length: int = 5) -> bool:
     """
-    判断文本是否适合标注。
-    
-    排除：
-    - 仅有话题标签
-    - 仅有被删除提示
-    - 内容过短
+    Determine whether the text is suitable for annotation.
+
+    Exclude texts that contain only hashtags, only deletion notices, or too
+    little substantive content.
     """
     if not text:
         return False
     
     core = extract_core_content(text)
     
-    # 内容过短
+    # Too short.
     if len(core) < min_length:
         return False
     
-    # 仅有被删除提示
+    # Only deletion notices remain.
     if '已被作者删除' in text or '此微博已不可见' in text:
-        if len(core) < 20:  # 除了删除提示外内容很少
+        if len(core) < 20:  # Very little content remains beyond the deletion notice
             return False
     
     return True
 
 
-# 批量处理
+# Batch helper
 def preprocess_batch(texts: list[str], **kwargs) -> list[str]:
-    """批量预处理文本"""
+    """Preprocess a batch of texts."""
     return [preprocess_weibo_text(t, **kwargs) for t in texts]
 
 

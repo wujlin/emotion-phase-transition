@@ -1,15 +1,18 @@
 """
-时间序列聚合模块 (Time Series Aggregation)
+Time-series aggregation utilities.
 
-将帖子级数据聚合为时间序列特征，用于验证理论预测。
+This module aggregates post-level data into time-series features used to test
+the theoretical predictions.
 
-核心输出特征：
-- X_H, X_M, X_L: 公众情绪分布
-- a = X_H + X_L = 1 - X_M: Activity（中立者缺失度）
-- Q = X_H - X_L: 极化方向
-- p_risk_mainstream, p_risk_wemedia: 媒体风险报道比例
+Core output features
+--------------------
+- X_H, X_M, X_L: public emotion shares
+- a = X_H + X_L = 1 - X_M: Activity, i.e. the absence of medium-arousal posts
+- Q = X_H - X_L: polarization direction
+- p_risk_mainstream, p_risk_wemedia: media risk-reporting shares
 
-使用方法：
+Typical usage
+-------------
     df_ts = aggregate_time_series(df, time_col='publish_time', freq='1H')
 """
 
@@ -26,13 +29,13 @@ OFFICIAL_NARRATIVE_TYPES = ("mainstream", "government")
 
 @dataclass
 class TimeSeriesConfig:
-    """时间序列配置"""
+    """Configuration for time-series aggregation."""
     time_col: str = "publish_time"
     emotion_col: str = "emotion_class"
     risk_col: str = "risk_class"
     user_type_col: str = "user_type"
-    freq: str = "1h"  # 时间窗口：1h, 4h, 1D（pandas>=2.2 建议小时用小写 h）
-    min_posts: int = 5  # 最小帖子数（低于此数的窗口标记为缺失）
+    freq: str = "1h"  # Time window, e.g. 1h, 4h, or 1D; pandas>=2.2 prefers lowercase h
+    min_posts: int = 5  # Minimum posts required for a valid window
 
 
 def aggregate_time_series(
@@ -40,57 +43,57 @@ def aggregate_time_series(
     config: Optional[TimeSeriesConfig] = None,
 ) -> pd.DataFrame:
     """
-    将帖子数据聚合为时间序列
+    Aggregate post-level data into a time series.
     
     Parameters
     ----------
     df : pd.DataFrame
-        帖子数据，必须包含以下列：
-        - time_col: 发布时间
-        - emotion_col: 情绪分类 (H/M/L)
-        - user_type_col: 用户类型 (mainstream/wemedia/public/...)
-        - risk_col (可选): 风险分类 (risk/norisk)
+        Post-level DataFrame; must contain the following columns:
+        - time_col: Publish timestamp
+        - emotion_col: Emotion class (H/M/L)
+        - user_type_col: User type (mainstream/wemedia/public/...)
+        - risk_col (optional): Risk class (risk/norisk)
     config : TimeSeriesConfig
-        配置参数
+        Aggregation configuration
         
     Returns
     -------
     pd.DataFrame
-        时间序列数据，包含以下列：
-        - time_window: 时间窗口
-        - X_H, X_M, X_L: 公众情绪分布
+        Aggregated time-series DataFrame with the following columns:
+        - time_window: time window
+        - X_H, X_M, X_L: public emotion shares
         - a: Activity = 1 - X_M
         - Q: Polarization = X_H - X_L
-        - p_risk_mainstream: 主流媒体风险比例
-        - p_risk_wemedia: 自媒体风险比例
-        - n_posts: 总帖子数
-        - n_public: 公众帖子数
-        - n_mainstream: 主流媒体帖子数
-        - n_wemedia: 自媒体帖子数
+        - p_risk_mainstream: mainstream-media risk share
+        - p_risk_wemedia: we-media risk share
+        - n_posts: total posts
+        - n_public: public posts
+        - n_mainstream: mainstream-media posts
+        - n_wemedia: we-media posts
     """
     if config is None:
         config = TimeSeriesConfig()
     
-    # 复制并预处理
+    # Copy and preprocess.
     df = df.copy()
     try:
         df[config.time_col] = pd.to_datetime(df[config.time_col], errors="coerce", format="mixed")
     except TypeError:
         df[config.time_col] = pd.to_datetime(df[config.time_col], errors="coerce")
     
-    # 创建时间窗口
+    # Create time windows.
     df["time_window"] = df[config.time_col].dt.floor(config.freq)
     
-    # 按时间窗口聚合
+    # Aggregate by time window.
     results = []
     
     for window, group in df.groupby("time_window"):
         row = {"time_window": window}
         
-        # 总帖子数
+        # Total post count.
         row["n_posts"] = len(group)
         
-        # 公众情绪分布（仅计算 public 用户）
+        # Public emotion distribution, computed on public users only.
         public_posts = group[group[config.user_type_col] == "public"]
         row["n_public"] = len(public_posts)
         
@@ -104,7 +107,7 @@ def aggregate_time_series(
             row["X_M"] = np.nan
             row["X_L"] = np.nan
         
-        # Activity 和 Polarization
+        # Activity and polarization.
         if not np.isnan(row.get("X_H", np.nan)):
             row["a"] = row["X_H"] + row["X_L"]  # Activity = 1 - X_M
             row["Q"] = row["X_H"] - row["X_L"]  # Polarization direction
@@ -112,7 +115,7 @@ def aggregate_time_series(
             row["a"] = np.nan
             row["Q"] = np.nan
         
-        # 主流媒体风险比例
+        # Mainstream-media risk share.
         mainstream = group[group[config.user_type_col] == "mainstream"]
         row["n_mainstream"] = len(mainstream)
         if len(mainstream) > 0 and config.risk_col in group.columns:
@@ -120,7 +123,7 @@ def aggregate_time_series(
         else:
             row["p_risk_mainstream"] = np.nan
         
-        # 自媒体风险比例
+        # We-media risk share.
         wemedia = group[group[config.user_type_col] == "wemedia"]
         row["n_wemedia"] = len(wemedia)
         if len(wemedia) > 0 and config.risk_col in group.columns:
@@ -128,7 +131,7 @@ def aggregate_time_series(
         else:
             row["p_risk_wemedia"] = np.nan
         
-        # 政府账号
+        # Government accounts.
         gov = group[group[config.user_type_col] == "government"]
         row["n_government"] = len(gov)
         
@@ -146,21 +149,21 @@ def calculate_rolling_stats(
     columns: Optional[List[str]] = None,
 ) -> pd.DataFrame:
     """
-    计算滚动窗口统计量（用于临界慢化检测）
+    Compute rolling-window statistics used for critical-slowing-down detection.
     
     Parameters
     ----------
     df_ts : pd.DataFrame
-        时间序列数据
+        Time-series data
     window_size : int
-        滚动窗口大小
+        Rolling-window size
     columns : List[str], optional
-        要计算的列，默认 ["a", "Q"]
+        Columns to compute; defaults to ["a", "Q"]
         
     Returns
     -------
     pd.DataFrame
-        带滚动统计量的时间序列
+        Time series with rolling statistics
     """
     df_ts = df_ts.copy()
     
@@ -169,11 +172,11 @@ def calculate_rolling_stats(
     
     for col in columns:
         if col in df_ts.columns:
-            # 滚动均值
+            # Rolling mean.
             df_ts[f"{col}_rolling_mean"] = df_ts[col].rolling(window_size, min_periods=1).mean()
-            # 滚动方差
+            # Rolling variance.
             df_ts[f"{col}_rolling_var"] = df_ts[col].rolling(window_size, min_periods=1).var()
-            # 滚动标准差
+            # Rolling standard deviation.
             df_ts[f"{col}_rolling_std"] = df_ts[col].rolling(window_size, min_periods=1).std()
     
     return df_ts
@@ -184,19 +187,19 @@ def calculate_autocorrelation(
     lag: int = 1,
 ) -> float:
     """
-    计算自相关系数（Lag-k）
+    Compute the lag-k autocorrelation coefficient.
     
     Parameters
     ----------
     series : pd.Series
-        时间序列
+        Time series
     lag : int
-        滞后步数
+        Lag order
         
     Returns
     -------
     float
-        自相关系数
+        Autocorrelation coefficient
     """
     series = series.dropna()
     if len(series) <= lag:
@@ -221,21 +224,21 @@ def calculate_rolling_ac1(
     window_size: int = 12,
 ) -> pd.DataFrame:
     """
-    计算滚动 Lag-1 自相关（临界慢化信号）
+    Compute rolling lag-1 autocorrelation as a critical-slowing-down signal.
     
     Parameters
     ----------
     df_ts : pd.DataFrame
-        时间序列数据
+        Time-series data
     column : str
-        要计算的列
+        Target column
     window_size : int
-        滚动窗口大小
+        Rolling-window size
         
     Returns
     -------
     pd.DataFrame
-        带 AC1 的时间序列
+        Time series with rolling AC1
     """
     df_ts = df_ts.copy()
     
@@ -261,51 +264,51 @@ def calculate_rolling_ac1(
 
 def calculate_r_proxy(df_ts: pd.DataFrame) -> pd.Series:
     """
-    计算 r 的代理变量（主流媒体相对缺失程度）
+    Compute the proxy for r, i.e. the relative absence of mainstream media.
     
     r_proxy = n_wemedia / (n_mainstream + n_government + n_wemedia)
     
-    r_proxy 高 → 自媒体主导（正反馈占优）→ 类似高 r
-    r_proxy 低 → 主流媒体主导（负反馈占优）→ 类似低 r
+    Higher r_proxy means stronger we-media dominance and a system closer to high r.
+    Lower r_proxy means stronger mainstream dominance and a system closer to low r.
     
     Parameters
     ----------
     df_ts : pd.DataFrame
-        时间序列数据
+        Time-series data
         
     Returns
     -------
     pd.Series
-        r_proxy 序列
+        r_proxy series
     """
     n_mainstream = df_ts.get("n_mainstream", 0)
     n_government = df_ts.get("n_government", 0)
     total_media = n_mainstream + n_government + df_ts["n_wemedia"]
-    # 避免除零
+    # Avoid division by zero.
     r_proxy = df_ts["n_wemedia"] / total_media.replace(0, np.nan)
     return r_proxy
 
 
 def calculate_feedback_balance(df_ts: pd.DataFrame) -> pd.Series:
     """
-    计算正负反馈的平衡度
+    Compute the balance between positive and negative feedback.
     
-    当 p_risk_mainstream ≈ p_risk_wemedia 时，反馈接近对称
+    When p_risk_mainstream ≈ p_risk_wemedia, the feedback structure is close to symmetric.
     
     balance = |p_risk_mainstream - p_risk_wemedia|
     
-    balance 小 → 接近对称 → 可能产生相变
-    balance 大 → 不对称 → 渐变
+    Small balance values indicate near symmetry and therefore a greater chance of a transition.
+    Large balance values indicate asymmetry and therefore smoother change.
     
     Parameters
     ----------
     df_ts : pd.DataFrame
-        时间序列数据
+        Time-series data
         
     Returns
     -------
     pd.Series
-        feedback_balance 序列
+        feedback_balance series
     """
     if "p_risk_mainstream" in df_ts.columns and "p_risk_wemedia" in df_ts.columns:
         balance = (df_ts["p_risk_mainstream"] - df_ts["p_risk_wemedia"]).abs()
@@ -315,24 +318,24 @@ def calculate_feedback_balance(df_ts: pd.DataFrame) -> pd.Series:
 
 def get_topic_summary(df_ts: pd.DataFrame, topic_name: str = "") -> Dict[str, Any]:
     """
-    获取话题级别的汇总统计
+    Compute topic-level summary statistics.
     
     Parameters
     ----------
     df_ts : pd.DataFrame
-        时间序列数据
+        Time-series data
     topic_name : str
-        话题名称
+        Topic name
         
     Returns
     -------
     Dict[str, Any]
-        汇总统计
+        Summary statistics
     """
     valid_a = df_ts["a"].dropna()
     valid_Q = df_ts["Q"].dropna()
     
-    # 计算 r_proxy
+    # Compute r_proxy.
     r_proxy = calculate_r_proxy(df_ts)
     valid_r = r_proxy.dropna()
     
@@ -343,28 +346,28 @@ def get_topic_summary(df_ts: pd.DataFrame, topic_name: str = "") -> Dict[str, An
         "total_posts": df_ts["n_posts"].sum(),
         "duration_hours": (df_ts["time_window"].max() - df_ts["time_window"].min()).total_seconds() / 3600,
         
-        # Activity 统计（a = 1 - X_M，中立者缺失度）
+        # Activity summary (a = 1 - X_M, the absence of medium-arousal posts).
         "a_mean": valid_a.mean() if len(valid_a) > 0 else np.nan,
         "a_max": valid_a.max() if len(valid_a) > 0 else np.nan,
         "a_min": valid_a.min() if len(valid_a) > 0 else np.nan,
         "a_std": valid_a.std() if len(valid_a) > 0 else np.nan,
         
-        # r_proxy 统计（主流媒体缺失程度）
+        # r_proxy summary (relative absence of mainstream media).
         "r_proxy_mean": valid_r.mean() if len(valid_r) > 0 else np.nan,
         "r_proxy_max": valid_r.max() if len(valid_r) > 0 else np.nan,
         "r_proxy_std": valid_r.std() if len(valid_r) > 0 else np.nan,
         
-        # Polarization 统计
+        # Polarization summary.
         "Q_mean": valid_Q.mean() if len(valid_Q) > 0 else np.nan,
         "Q_abs_max": valid_Q.abs().max() if len(valid_Q) > 0 else np.nan,
         "Q_std": valid_Q.std() if len(valid_Q) > 0 else np.nan,
         
-        # 情绪分布均值
+        # Mean emotion shares.
         "X_H_mean": df_ts["X_H"].mean(),
         "X_M_mean": df_ts["X_M"].mean(),
         "X_L_mean": df_ts["X_L"].mean(),
         
-        # 媒体分布
+        # Media distribution totals.
         "n_mainstream_total": df_ts["n_mainstream"].sum(),
         "n_wemedia_total": df_ts["n_wemedia"].sum(),
         "n_public_total": df_ts["n_public"].sum(),

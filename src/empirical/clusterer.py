@@ -1,13 +1,18 @@
 """
-时间团簇划分（Empirical clustering）
+Empirical time-cluster detection.
 
-目标：把时间轴按“发帖密度”（默认 n_public）自动分成若干连续高密度团簇，
-用于在不同阶段（regime）分别检验 H1–H4，避免把非平稳/非均匀采样的数据混成一团。
+The goal is to split the timeline into contiguous high-density periods using a
+density variable (by default ``n_public``). These regime-level segments can then
+be analyzed separately when testing H1--H4, rather than mixing non-stationary or
+irregularly sampled phases into a single block.
 
-设计原则：
-- 只使用“密度类”输入（n_public / n_posts 等），不使用 Q/a/jump 等结果变量，避免选段偏置。
-- 参数化：freq/roll_days/quantile/min_cluster_days/merge_gap_days/max_clusters 可显式配置。
-- 简洁：rolling mean + 分位数阈值 + 连续区间合并。
+Design principles
+-----------------
+- Use only density-like inputs (``n_public``, ``n_posts``) and avoid outcome
+  variables such as ``Q``, ``a``, or jump metrics when defining the segments.
+- Keep the routine parameterized through ``freq``, ``roll_days``, ``quantile``,
+  ``min_cluster_days``, ``merge_gap_days``, and ``max_clusters``.
+- Keep the method simple: rolling mean + quantile threshold + interval merging.
 """
 
 from __future__ import annotations
@@ -36,7 +41,7 @@ def _freq_to_step_hours(freq: str) -> float:
 
 @dataclass(frozen=True)
 class EventClusterer:
-    freq: str = "4h"  # pandas>=2.2 建议小时用小写 h
+    freq: str = "4h"  # pandas>=2.2 prefers lowercase h for hourly frequency
     density_col: str = "n_public"
     roll_days: float = 14.0
     quantile: float = 0.9
@@ -48,9 +53,9 @@ class EventClusterer:
         if ts.empty:
             return []
         if "time_window" not in ts.columns:
-            raise ValueError("ts 缺少 time_window")
+            raise ValueError("ts is missing the time_window column")
         if self.density_col not in ts.columns:
-            raise ValueError(f"ts 缺少密度列：{self.density_col}")
+            raise ValueError(f"ts is missing the density column: {self.density_col}")
 
         df = ts.sort_values("time_window").reset_index(drop=True).copy()
         step_hours = _freq_to_step_hours(self.freq)

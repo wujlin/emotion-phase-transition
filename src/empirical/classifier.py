@@ -1,14 +1,15 @@
 """
-情绪分类器模块 (Emotion Classifier)
+Emotion-classifier module.
 
-基于 HuggingFace Transformers 训练轻量级分类器。
+Train lightweight text classifiers with HuggingFace Transformers.
 
-使用方法：
-    # 训练
+Typical usage
+-------------
+    # Training
     classifier = EmotionClassifier()
     classifier.train(train_texts, train_labels)
-    
-    # 推理
+
+    # Inference
     predictions = classifier.predict(texts)
 """
 
@@ -27,8 +28,8 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class ClassifierConfig:
-    """分类器配置"""
-    model_name: str = "bert-base-chinese"  # 或 "hfl/chinese-roberta-wwm-ext"
+    """Configuration for the text classifier."""
+    model_name: str = "bert-base-chinese"  # Alternative: "hfl/chinese-roberta-wwm-ext"
     max_length: int = 128
     batch_size: int = 16
     learning_rate: float = 2e-5
@@ -39,16 +40,16 @@ class ClassifierConfig:
 
 class EmotionClassifier:
     """
-    情绪分类器
-    
-    支持两个分类任务：
+    Emotion classifier.
+
+    Supports two classification tasks:
     1. emotion_class: H/M/L
     2. risk_class: risk/norisk
-    
+
     Parameters
     ----------
     config : ClassifierConfig
-        配置参数
+        Configuration parameters.
     """
     
     EMOTION_LABELS = ["H", "M", "L"]
@@ -62,7 +63,7 @@ class EmotionClassifier:
         self._initialized = False
     
     def _init_models(self):
-        """延迟初始化模型（避免不必要的加载）"""
+        """Lazily initialize the tokenizer and model handles."""
         if self._initialized:
             return
         
@@ -73,12 +74,12 @@ class EmotionClassifier:
             )
             
             self.tokenizer = AutoTokenizer.from_pretrained(self.config.model_name)
-            logger.info(f"加载分词器: {self.config.model_name}")
+            logger.info(f"Loaded tokenizer: {self.config.model_name}")
             self._initialized = True
             
         except ImportError:
             raise ImportError(
-                "请安装 transformers: pip install transformers torch"
+                "Please install transformers first: pip install transformers torch"
             )
     
     def train(
@@ -89,23 +90,23 @@ class EmotionClassifier:
         val_split: float = 0.1,
     ) -> Dict[str, Any]:
         """
-        训练分类器
-        
+        Train the classifier.
+
         Parameters
         ----------
         texts : List[str]
-            训练文本
+            Training texts.
         emotion_labels : List[str]
-            情绪标签 (H/M/L)
+            Emotion labels (H/M/L).
         risk_labels : List[str], optional
-            风险标签 (risk/norisk)
+            Risk labels (risk/norisk).
         val_split : float
-            验证集比例
-            
+            Validation split.
+
         Returns
         -------
         Dict[str, Any]
-            训练结果
+            Training summary.
         """
         self._init_models()
         
@@ -117,16 +118,16 @@ class EmotionClassifier:
         from sklearn.model_selection import train_test_split
         import torch
         
-        # 准备数据
+        # Prepare labels
         emotion_label_map = {label: i for i, label in enumerate(self.EMOTION_LABELS)}
         emotion_ids = [emotion_label_map[l] for l in emotion_labels]
         
-        # 分割数据
+        # Split the data
         train_texts, val_texts, train_labels, val_labels = train_test_split(
             texts, emotion_ids, test_size=val_split, random_state=42
         )
         
-        # 创建数据集
+        # Build datasets
         class TextDataset(torch.utils.data.Dataset):
             def __init__(self, texts, labels, tokenizer, max_length):
                 self.encodings = tokenizer(
@@ -145,13 +146,13 @@ class EmotionClassifier:
         train_dataset = TextDataset(train_texts, train_labels, self.tokenizer, self.config.max_length)
         val_dataset = TextDataset(val_texts, val_labels, self.tokenizer, self.config.max_length)
         
-        # 初始化模型
+        # Initialize the model
         self.emotion_model = AutoModelForSequenceClassification.from_pretrained(
             self.config.model_name,
             num_labels=len(self.EMOTION_LABELS),
         )
         
-        # 训练参数
+        # Training arguments
         training_args = TrainingArguments(
             output_dir=self.config.output_dir,
             num_train_epochs=self.config.num_epochs,
@@ -165,7 +166,7 @@ class EmotionClassifier:
             logging_steps=50,
         )
         
-        # 训练
+        # Train
         trainer = Trainer(
             model=self.emotion_model,
             args=training_args,
@@ -189,19 +190,19 @@ class EmotionClassifier:
         task: str = "emotion",
     ) -> List[Dict[str, Any]]:
         """
-        批量预测
-        
+        Run batched prediction.
+
         Parameters
         ----------
         texts : List[str]
-            待预测文本
+            Texts to classify.
         task : str
-            任务类型 ("emotion" 或 "risk")
-            
+            Task type ("emotion" or "risk").
+
         Returns
         -------
         List[Dict[str, Any]]
-            预测结果，包含 label 和 confidence
+            Prediction results with labels and confidence scores.
         """
         self._init_models()
         
@@ -211,12 +212,12 @@ class EmotionClassifier:
         labels = self.EMOTION_LABELS if task == "emotion" else self.RISK_LABELS
         
         if model is None:
-            raise ValueError(f"模型未训练或加载: {task}")
+            raise ValueError(f"Model not trained or loaded for task: {task}")
         
         model.eval()
         results = []
         
-        # 批量处理
+        # Process in mini-batches
         for i in range(0, len(texts), self.config.batch_size):
             batch_texts = texts[i : i + self.config.batch_size]
             
@@ -243,7 +244,7 @@ class EmotionClassifier:
         return results
     
     def save(self, path: str):
-        """保存模型"""
+        """Save the trained models and tokenizer."""
         path = Path(path)
         path.mkdir(parents=True, exist_ok=True)
         
@@ -254,14 +255,14 @@ class EmotionClassifier:
         if self.tokenizer:
             self.tokenizer.save_pretrained(path / "tokenizer")
         
-        # 保存配置
+        # Save the configuration
         with open(path / "config.json", "w") as f:
             json.dump(vars(self.config), f)
         
-        logger.info(f"模型已保存到: {path}")
+        logger.info(f"Model saved to: {path}")
     
     def load(self, path: str):
-        """加载模型"""
+        """Load saved models and tokenizer."""
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
         
         path = Path(path)
@@ -281,7 +282,7 @@ class EmotionClassifier:
                 self.config = ClassifierConfig(**config_dict)
         
         self._initialized = True
-        logger.info(f"模型已从 {path} 加载")
+        logger.info(f"Model loaded from {path}")
 
 
 def evaluate_classifier(
@@ -289,19 +290,19 @@ def evaluate_classifier(
     ground_truth: List[str],
 ) -> Dict[str, float]:
     """
-    评估分类器性能
-    
+    Evaluate classifier performance.
+
     Parameters
     ----------
     predictions : List[Dict]
-        预测结果
+        Predicted labels and confidence scores.
     ground_truth : List[str]
-        真实标签
-        
+        Ground-truth labels.
+
     Returns
     -------
     Dict[str, float]
-        评估指标
+        Evaluation metrics.
     """
     from sklearn.metrics import accuracy_score, f1_score, cohen_kappa_score
     
