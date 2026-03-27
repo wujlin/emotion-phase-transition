@@ -6,7 +6,7 @@ This repository contains the source code, simulation scripts, and figure-generat
 
 > **Competing feedback channels drive phase transitions in collective emotion**
 > Jinlin Wu and Zhihang Liu
-> *Chaos, Solitons & Fractals* (under review)
+> Associated manuscript currently under review
 
 ---
 
@@ -145,17 +145,8 @@ Euler–Maruyama solver for the reduced stochastic dynamics near criticality. Us
 
 ## Citation
 
-If you use this code in your research, please cite:
-
-```bibtex
-@article{wu2026competing,
-  author  = {Wu, Jinlin and Liu, Zhihang},
-  title   = {Competing feedback channels drive phase transitions in collective emotion},
-  journal = {Chaos, Solitons \& Fractals},
-  year    = {2026},
-  note    = {Under review}
-}
-```
+If you use this repository, please cite the associated article after publication.
+Bibliographic details will be added here once the manuscript is accepted.
 
 ---
 
@@ -168,4 +159,4 @@ This project is licensed under the MIT License. See [LICENSE](LICENSE) for detai
 ## Contact
 
 - **Jinlin Wu** — jwu923@connect.hkust-gz.edu.cn
-- **Zhihang Liu** — zhihangliu@cuhk.edu.hk
+- **Zhihang Liu** — zhihangliu@link.cuhk.edu.hk
